@@ -31,6 +31,7 @@ If you're learning at your own pace:
 3. Follow the [lab instructions](instructions/skillable.md) and run the
    notebooks in [`src/notebooks/`](src/notebooks/). See the
    [source guide](src/README.md) for setup details.
+4. Optionally, continue with the [agent insights and agent optimizer lab](src/agent-insights/README.md), and then the [agent observability lab](src/agent-observability/README.md).
 
 Setup restores three search indexes from snapshots: `cocoarynth-topics` for
 named topic vectors and sitemap GQL, `cocoarynth-chunks` for PDF chunks and

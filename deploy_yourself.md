@@ -48,6 +48,25 @@ All six indexes and both graph-enabled knowledge sources are included in setup; 
 
 Open the [lab notebooks](src/notebooks/) in VS Code, select the root `.venv` as the kernel, and run the cells in order. See the [source guide](src/README.md) for what the notebooks create.
 
+## Optional: agent insights and agent optimizer lab
+
+The [agent insights lab](src/agent-insights/README.md) puts the restored indexes behind a customer care agent, finds its recurring problems with insights, and fixes them with agent optimizer. It needs Application Insights and an optimization model, which are off by default. To add them, run:
+
+```sh
+azd env set ENABLE_AGENT_INSIGHTS true
+azd provision
+```
+
+## Optional: agent observability lab
+
+The [agent observability lab](src/agent-observability/README.md) builds on the agent insights lab. It traces requests across an agent you host and a Foundry agent, and explores them with Application Insights agent views, Trace Analytics, evaluations, protected GenAI content, and health models. It needs both options:
+
+```sh
+azd env set ENABLE_AGENT_INSIGHTS true
+azd env set ENABLE_AGENT_OBSERVABILITY true
+azd provision
+```
+
 ## Cleanup
 
 ```sh

@@ -20,3 +20,17 @@ subprocess.run(
     ],
     check=True,
 )
+subprocess.run(
+    [
+        str(venv_python), "-m", "pip", "install", "--disable-pip-version-check",
+        "-r", str(repo_root / "src" / "agent-insights" / "requirements.txt"),
+    ],
+    check=True,
+)
+subprocess.run(
+    [
+        str(venv_python), "-m", "pip", "install", "--disable-pip-version-check",
+        "-r", str(repo_root / "src" / "agent-observability" / "requirements.txt"),
+    ],
+    check=True,
+)

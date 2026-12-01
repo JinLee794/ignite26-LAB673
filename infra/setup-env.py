@@ -26,6 +26,13 @@ OUTPUT_NAMES = (
     "CONTENTUNDERSTANDING_ENDPOINT",
 )
 
+# Present only when the agent insights lab infrastructure is enabled.
+OPTIONAL_OUTPUT_NAMES = (
+    "APPLICATIONINSIGHTS_RESOURCE_ID",
+    "AZURE_OPTIMIZER_DEPLOYMENT",
+    "AZURE_MONITOR_WORKSPACE_ID",
+)
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -48,18 +55,36 @@ def main() -> None:
             timeout=120,
         )
         search_response.raise_for_status()
-        foundry_response = requests.post(
+        foundry_url = (
             f"{base_url}/Microsoft.CognitiveServices/accounts/"
-            f"{os.environ['AZURE_OPENAI_SERVICE_NAME']}/listKeys?api-version=2025-04-01-preview",
-            headers=headers,
-            timeout=120,
+            f"{os.environ['AZURE_OPENAI_SERVICE_NAME']}"
         )
-        foundry_response.raise_for_status()
+        account_response = requests.get(
+            f"{foundry_url}?api-version=2025-04-01-preview", headers=headers, timeout=120
+        )
+        account_response.raise_for_status()
+        foundry_key = ""
+        # Some tenants enforce disableLocalAuth by policy; Foundry then has no keys and
+        # callers must use Microsoft Entra ID instead.
+        if account_response.json().get("properties", {}).get("disableLocalAuth"):
+            print(
+                "Foundry local (key) auth is disabled on this account; "
+                "leaving AZURE_OPENAI_KEY and CONTENTUNDERSTANDING_KEY empty."
+            )
+        else:
+            foundry_response = requests.post(
+                f"{foundry_url}/listKeys?api-version=2025-04-01-preview",
+                headers=headers,
+                timeout=120,
+            )
+            foundry_response.raise_for_status()
+            foundry_key = foundry_response.json()["key1"]
         values = {name: os.environ[name] for name in OUTPUT_NAMES}
+        values.update({name: os.environ[name] for name in OPTIONAL_OUTPUT_NAMES if os.environ.get(name)})
         values.update(
             AZURE_SEARCH_ADMIN_KEY=search_response.json()["primaryKey"],
-            AZURE_OPENAI_KEY=foundry_response.json()["key1"],
-            CONTENTUNDERSTANDING_KEY=foundry_response.json()["key1"],
+            AZURE_OPENAI_KEY=foundry_key,
+            CONTENTUNDERSTANDING_KEY=foundry_key,
             CONTENTUNDERSTANDING_API_VERSION="2025-11-01",
             RESTORE_INDEX_SNAPSHOTS=os.environ.get("RESTORE_INDEX_SNAPSHOTS", "true"),
         )
