@@ -434,3 +434,4 @@ FodyWeavers.xsd
 __pycache__/
 *.pyc
 .env.mr1
+src/agent-insights/*.local.yaml

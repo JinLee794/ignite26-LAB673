@@ -41,6 +41,32 @@ param llmModelVersion string = '2026-09-22'
 @maxValue(200)
 param llmModelCapacity int = 200
 
+@description('Add Application Insights tracing and an optimizer model for the agent insights lab. Off by default.')
+param enableAgentInsights bool = false
+
+@description('Agent optimizer model (must be a supported optimization model)')
+param optimizerModelName string = 'gpt-5.5'
+
+@description('Agent optimizer model version')
+param optimizerModelVersion string = '2026-04-24'
+
+@description('Agent optimizer deployment capacity')
+@minValue(1)
+@maxValue(200)
+param optimizerModelCapacity int = 50
+
+@description('Add Azure Monitor traces (preview) and evaluation roles for the agent observability lab. Requires enableAgentInsights. Off by default.')
+param enableAgentObservability bool = false
+
+@description('Azure Monitor workspace location for Azure Monitor traces. The preview supports only these regions.')
+@allowed([
+  'eastus2'
+  'westeurope'
+  'newzealandnorth'
+])
+param tracesWorkspaceLocation string = 'eastus2'
+
+var enableObservability = enableAgentInsights && enableAgentObservability
 var uniqueSuffix = uniqueString(resourceGroup().id)
 var foundrySuffix = empty(foundryDeploymentSuffix) ? uniqueSuffix : '${uniqueSuffix}-${foundryDeploymentSuffix}'
 var resourceNames = {
@@ -49,6 +75,9 @@ var resourceNames = {
   microsoftFoundry: '${resourcePrefix}-foundry-${foundrySuffix}'
   microsoftFoundryProject: '${resourcePrefix}-project-${foundrySuffix}'
   searchGraphIdentity: '${resourcePrefix}-search-graph-${uniqueSuffix}'
+  logAnalytics: '${resourcePrefix}-logs-${uniqueSuffix}'
+  appInsights: '${resourcePrefix}-appi-${uniqueSuffix}'
+  monitorWorkspace: '${resourcePrefix}-amw-${uniqueSuffix}'
 }
 
 // Managed knowledge graph extraction requires a user-assigned identity on Search.
@@ -237,25 +266,6 @@ resource llmModelDeployment 'Microsoft.CognitiveServices/accounts/deployments@20
   ]
 }
 
-resource decisionModelDeployment 'Microsoft.CognitiveServices/accounts/deployments@2025-04-01-preview' = {
-  parent: microsoftFoundryAccount
-  name: 'decision-1'
-  properties: {
-    model: {
-      format: 'Microsoft'
-      name: 'Microsoft-Decision-1'
-      version: '1'
-    }
-  }
-  sku: {
-    name: 'GlobalStandard'
-    capacity: 250 // Requests per minute
-  }
-  dependsOn: [
-    llmModelDeployment
-  ]
-}
-
 resource microsoftFoundryProject 'Microsoft.CognitiveServices/accounts/projects@2025-04-01-preview' = {
   parent: microsoftFoundryAccount
   name: resourceNames.microsoftFoundryProject
@@ -265,7 +275,9 @@ resource microsoftFoundryProject 'Microsoft.CognitiveServices/accounts/projects@
   }
   properties: {}
   dependsOn: [
-    decisionModelDeployment
+    llmModelDeployment
+    // The account accepts one operation at a time, so wait for the optional optimizer deployment too.
+    optimizerModelDeployment
   ]
 }
 
@@ -330,6 +342,148 @@ resource projectUserRoleAssignments 'Microsoft.Authorization/roleAssignments@202
   }
 }]
 
+// Agent insights lab: server-side tracing to Application Insights, plus the optimizer model.
+resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = if (enableAgentInsights) {
+  name: resourceNames.logAnalytics
+  location: location
+  properties: {
+    sku: {
+      name: 'PerGB2018'
+    }
+    retentionInDays: 30
+  }
+}
+
+resource appInsights 'Microsoft.Insights/components@2020-02-02' = if (enableAgentInsights) {
+  name: resourceNames.appInsights
+  location: location
+  kind: 'web'
+  properties: {
+    Application_Type: 'web'
+    WorkspaceResourceId: logAnalytics.id
+  }
+}
+
+// Connecting Application Insights to the project turns on server-side tracing for its agents.
+resource appInsightsConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-04-01-preview' = if (enableAgentInsights) {
+  parent: microsoftFoundryProject
+  name: 'appinsights'
+  properties: {
+    category: 'AppInsights'
+    target: appInsights.id
+    authType: 'ApiKey'
+    isSharedToAll: true
+    credentials: {
+      key: appInsights!.properties.ConnectionString
+    }
+    metadata: {
+      ApiType: 'Azure'
+      ResourceId: appInsights.id
+    }
+  }
+}
+
+resource optimizerModelDeployment 'Microsoft.CognitiveServices/accounts/deployments@2025-04-01-preview' = if (enableAgentInsights) {
+  parent: microsoftFoundryAccount
+  name: optimizerModelName
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: optimizerModelName
+      version: optimizerModelVersion
+    }
+  }
+  sku: {
+    name: 'GlobalStandard'
+    capacity: optimizerModelCapacity
+  }
+  dependsOn: [
+    llmModelDeployment
+  ]
+}
+
+// Insights runs read traces and call the judge model as the project's managed identity.
+resource projectAppInsightsMonitoringReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableAgentInsights) {
+  name: guid(resourceNames.appInsights, microsoftFoundryProject.id, '43d0d8ad-25c7-4714-9337-8ba259a9fe05')
+  scope: appInsights
+  properties: {
+    principalId: microsoftFoundryProject.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '43d0d8ad-25c7-4714-9337-8ba259a9fe05')
+  }
+}
+
+resource projectOpenAIUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableAgentInsights) {
+  name: guid(microsoftFoundryAccount.id, microsoftFoundryProject.id, '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')
+  scope: microsoftFoundryAccount
+  properties: {
+    principalId: microsoftFoundryProject.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')
+  }
+}
+
+// Log Analytics Reader lets the attendee view traces in the Foundry portal.
+resource userAppInsightsLogReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableAgentInsights) {
+  name: guid(resourceNames.appInsights, principalId, '73c42c96-874c-492b-b04d-ab87d138a893')
+  scope: appInsights
+  properties: {
+    principalId: principalId
+    principalType: 'User'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '73c42c96-874c-492b-b04d-ab87d138a893')
+  }
+}
+
+// Agent observability lab: Azure Monitor traces (preview) stores assembled traces in an Azure Monitor workspace.
+resource monitorWorkspace 'Microsoft.Monitor/accounts@2023-04-03' = if (enableObservability) {
+  name: resourceNames.monitorWorkspace
+  location: tracesWorkspaceLocation
+}
+
+resource traceContainer 'Microsoft.Monitor/accounts/traceContainers@2026-09-03-preview' = if (enableObservability) {
+  parent: monitorWorkspace
+  name: 'default'
+  properties: {
+    traceRetentionInDays: 30
+    traceDurationWindowInSeconds: 600
+    traceMetricsState: 'Enabled'
+  }
+}
+
+// Linking Application Insights copies its spans into the workspace trace store for Trace Analytics.
+resource traceAssociation 'Microsoft.Monitor/traceAssociations@2026-09-03-preview' = if (enableObservability) {
+  name: 'default'
+  scope: appInsights
+  properties: {
+    azureMonitorWorkspaceResourceId: monitorWorkspace.id
+  }
+  dependsOn: [
+    traceContainer
+  ]
+}
+
+// Trace Analytics reads traces from the workspace, not from Application Insights.
+resource userMonitorWorkspaceReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableObservability) {
+  name: guid(resourceNames.monitorWorkspace, principalId, '43d0d8ad-25c7-4714-9337-8ba259a9fe05')
+  scope: monitorWorkspace
+  properties: {
+    principalId: principalId
+    principalType: 'User'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '43d0d8ad-25c7-4714-9337-8ba259a9fe05')
+  }
+}
+
+// Evaluation rules run as the project's managed identity, which needs Foundry User.
+resource projectFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableObservability) {
+  name: guid(microsoftFoundryAccount.id, microsoftFoundryProject.id, '53ca6127-db72-4b80-b1b0-d745d6d5456d')
+  scope: microsoftFoundryAccount
+  properties: {
+    principalId: microsoftFoundryProject.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '53ca6127-db72-4b80-b1b0-d745d6d5456d')
+  }
+}
+
 output MICROSOFT_FOUNDRY_PROJECT_ENDPOINT string = 'https://${microsoftFoundryAccount.name}.services.ai.azure.com/api/projects/${microsoftFoundryProject.name}'
 output MICROSOFT_FOUNDRY_PROJECT_ID string = microsoftFoundryProject.id
 output AZURE_SEARCH_SERVICE_ENDPOINT string = 'https://${searchService.name}.search.windows.net'
@@ -342,6 +496,8 @@ output AZURE_OPENAI_SERVICE_NAME string = microsoftFoundryAccount.name
 output AZURE_OPENAI_EMBEDDING_DEPLOYMENT string = embeddingModelDeployment.name
 output AZURE_OPENAI_CHATGPT_DEPLOYMENT string = llmModelDeployment.name
 output AZURE_OPENAI_CHATGPT_MODEL_NAME string = llmModelName
-output AZURE_DECISION_DEPLOYMENT string = decisionModelDeployment.name
 output CONTENTUNDERSTANDING_ENDPOINT string = 'https://${microsoftFoundryAccount.name}.services.ai.azure.com'
 output AZURE_TENANT_ID string = tenant().tenantId
+output APPLICATIONINSIGHTS_RESOURCE_ID string = enableAgentInsights ? appInsights.id : ''
+output AZURE_OPTIMIZER_DEPLOYMENT string = enableAgentInsights ? optimizerModelDeployment.name : ''
+output AZURE_MONITOR_WORKSPACE_ID string = enableObservability ? monitorWorkspace.id : ''
