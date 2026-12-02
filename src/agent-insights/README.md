@@ -59,6 +59,26 @@ For the azd path in section 8, install the Azure Developer CLI `azure.ai.agents`
 
 [optimizer-dataset.jsonl](optimizer-dataset.jsonl) holds 16 rows with `query` and `ground_truth` columns: the seven mysteries with their expected answers, and each trap with the behavior Cocoarynth's policies require. Use it for the optional dataset-based optimization run.
 
+## Expected results
+
+These screenshots come from one run of sections 4–6. Your traces, insights, and scores will differ: insights are AI-generated, so their wording and grouping change from run to run.
+
+The agent's **Traces** tab lists one row per run, with status, duration, tokens, and evaluation scores (section 4):
+
+![Traces tab for cocoarynth-care in Foundry](media/traces-tab.png)
+
+The **Insights** tab lists the recurring issues the scan found, each with a description, affected traces, and a proposed fix (section 5):
+
+![Insights tab for cocoarynth-care](media/insights-tab.png)
+
+**View metrics** shows the active insights, the traces analyzed, and the scan's token use and estimated cost (section 5):
+
+![Insights metrics panel](media/insights-metrics.png)
+
+**Fix insights** opens **Create optimization run** with the selected insights, the baseline version, and the model and candidate settings (section 6):
+
+![Create optimization run dialog](media/fix-insights-dialog.png)
+
 ## Costs
 
 The agent traffic, the insights judge model, and the optimizer's candidate and evaluation calls are billed as model usage, as are skill optimization runs. Application Insights bills for ingested traces. The monitor's schedule stays off, so nothing runs unless you start it. The notebook's final cell removes the monitor, both agents, the starter skill, the project connection, the knowledge base, and the knowledge sources; delete any skills that skill optimization created in the portal. `azd down` removes everything else.
